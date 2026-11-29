@@ -1,0 +1,142 @@
+name: Publish BharatFlow Tagged Release
+
+on:
+  push:
+    tags:
+      - 'bharatflow-v*'
+      - 'bf-v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Existing tag name (e.g. bharatflow-v1.0.1, bharatflow-v1.0.1-exe, bharatflow-v1.0.1-dmg)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine tag and Gradle version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          VER=$(echo "$TAG" | sed -E 's/^(bharatflow|bf)-v?//I; s/-(exe|win|dmg|mac|linux|appimage)$//I')
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "gradle=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tagged commit (with Git LFS binaries)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          lfs: true
+
+      - name: Collect tagged .exe / .dmg / .AppImage installers
+        id: assets
+        shell: bash
+        run: |
+          VER="${{ steps.meta.outputs.gradle }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          SEARCH_DIRS=("bharatflow/v${VER}" "bharatflow/${TAG}" "bharatflow" ".")
+          FOUND=""
+
+          mkdir -p /tmp/bf-assets
+          for dir in "${SEARCH_DIRS[@]}"; do
+            [ -d "$dir" ] || continue
+            while IFS= read -r -d '' f; do
+              base=$(basename "$f")
+              case "$TAG" in
+                *-exe|*-win)
+                  [[ "$base" == *.exe ]] || continue
+                  ;;
+                *-dmg|*-mac)
+                  [[ "$base" == *.dmg || "$base" == *.zip ]] || continue
+                  ;;
+              esac
+              cp -n "$f" "/tmp/bf-assets/$base" || true
+            done < <(find "$dir" -maxdepth 2 -type f \( -iname "*bharatflow*.exe" -o -iname "*bharatflow*.dmg" -o -iname "*bharatflow*.AppImage" -o -iname "*.exe" -o -iname "*.dmg" \) ! -path "./v1.0.0/*" -print0)
+            if [ -n "$(ls -A /tmp/bf-assets 2>/dev/null)" ]; then
+              break
+            fi
+          done
+
+          ls -lh /tmp/bf-assets
+          if [ -z "$(ls -A /tmp/bf-assets 2>/dev/null)" ]; then
+            echo "No BharatFlow .exe/.dmg/.AppImage installers found for tag $TAG" >&2
+            exit 1
+          fi
+
+          WIN_FILE=$(find /tmp/bf-assets -maxdepth 1 -type f -iname "*.exe" | head -n 1 || true)
+          MAC_FILE=$(find /tmp/bf-assets -maxdepth 1 -type f -iname "*.dmg" | head -n 1 || true)
+          LIN_FILE=$(find /tmp/bf-assets -maxdepth 1 -type f -iname "*.AppImage" | head -n 1 || true)
+
+          echo "win_name=$(basename "${WIN_FILE:-}")" >> "$GITHUB_OUTPUT"
+          echo "mac_name=$(basename "${MAC_FILE:-}")" >> "$GITHUB_OUTPUT"
+          echo "lin_name=$(basename "${LIN_FILE:-}")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release with tagged installers
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: BharatFlow Gradle ${{ steps.meta.outputs.gradle }}
+          files: /tmp/bf-assets/*
+          generate_release_notes: true
+
+      - name: Update bharatflow-latest.json manifest on default branch
+        shell: bash
+        run: |
+          VER="${{ steps.meta.outputs.gradle }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          REPO="${{ github.repository }}"
+          WIN_NAME="${{ steps.assets.outputs.win_name }}"
+          MAC_NAME="${{ steps.assets.outputs.mac_name }}"
+          LIN_NAME="${{ steps.assets.outputs.lin_name }}"
+
+          git fetch origin main
+          git checkout main
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const ver = process.env.VER;
+            const tag = process.env.TAG;
+            const repo = process.env.REPO;
+            let cur = {};
+            try { cur = JSON.parse(fs.readFileSync("bharatflow-latest.json", "utf8")); } catch {}
+            cur.bharatflowVersion = ver;
+            cur.updatedAt = Date.now();
+            if (process.env.WIN_NAME) {
+              const p = "/tmp/bf-assets/" + process.env.WIN_NAME;
+              cur.bharatflowWinExeName = process.env.WIN_NAME;
+              cur.bharatflowWinExeUrl = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(process.env.WIN_NAME)}`;
+              cur.bharatflowWinExeBytes = fs.statSync(p).size;
+              cur.bharatflowWinExeSha256 = crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            }
+            if (process.env.MAC_NAME) {
+              const p = "/tmp/bf-assets/" + process.env.MAC_NAME;
+              cur.bharatflowMacDmgName = process.env.MAC_NAME;
+              cur.bharatflowMacDmgUrl = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(process.env.MAC_NAME)}`;
+              cur.bharatflowMacDmgBytes = fs.statSync(p).size;
+              cur.bharatflowMacDmgSha256 = crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            }
+            if (process.env.LIN_NAME) {
+              const p = "/tmp/bf-assets/" + process.env.LIN_NAME;
+              cur.bharatflowLinuxName = process.env.LIN_NAME;
+              cur.bharatflowLinuxUrl = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(process.env.LIN_NAME)}`;
+              cur.bharatflowLinuxBytes = fs.statSync(p).size;
+            }
+            fs.writeFileSync("bharatflow-latest.json", JSON.stringify(cur, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bharatflow-latest.json
+          git diff --cached --quiet || (git commit -m "chore: update bharatflow-latest.json for $TAG" && git push origin main)
+        env:
+          VER: ${{ steps.meta.outputs.gradle }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+          WIN_NAME: ${{ steps.assets.outputs.win_name }}
+          MAC_NAME: ${{ steps.assets.outputs.mac_name }}
+          LIN_NAME: ${{ steps.assets.outputs.lin_name }}
