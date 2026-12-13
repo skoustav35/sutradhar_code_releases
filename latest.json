@@ -1,9 +1,9 @@
 {
-    "gradleVersion":  "1.0.1",
-    "updatedAt":  1797155376428,
-    "winExeSha256":  "d3883583e1944d170fd762e1ec11fdec90afbe2f40814af0fc59ed234303f276",
-    "winExePath":  "sutradhar_code/v1.0.1/sutradhar-desktop-win-x64.exe",
-    "winExeBytes":  132468948,
-    "winExeReleaseUrl":  "https://github.com/skoustav35/sutradhar_code_releases/raw/main/sutradhar_code/v1.0.1/sutradhar-desktop-win-x64.exe",
+    "gradleVersion":  "1.0.2",
+    "updatedAt":  1797167222479,
+    "winExeSha256":  "1972ac261976d31b8c73e069aeb10d9d996d957a56f2cb469c41cabb8c7c3714",
+    "winExePath":  "sutradhar_code/v1.0.2/sutradhar-desktop-win-x64.exe",
+    "winExeBytes":  132479605,
+    "winExeReleaseUrl":  "https://github.com/skoustav35/sutradhar_code_releases/raw/main/sutradhar_code/v1.0.2/sutradhar-desktop-win-x64.exe",
     "winExeName":  "sutradhar-desktop-win-x64.exe"
 }
